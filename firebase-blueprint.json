@@ -1,0 +1,610 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Administrator user authorized to manage quizzes, questions, participants, media, and attempt results.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified administrator Google email."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Display name of the administrator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "Assessment package configuration supporting level-based or exam mode.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "assessmentMode": {
+          "type": "string",
+          "enum": ["level", "exam"]
+        },
+        "totalLevels": {
+          "type": "integer"
+        },
+        "globalDurationMinutes": {
+          "type": "integer"
+        },
+        "maxViolations": {
+          "type": "integer",
+          "description": "Maximum anti-cheat warnings allowed before auto-submit (0 to 20, default 2)."
+        },
+        "levelConfigs": {
+          "type": "array",
+          "description": "Per-level title and minimum passing score (max 3 entries)."
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "accessStartAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional scheduled timestamp when participants can start accessing this quiz package."
+        },
+        "accessEndAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional scheduled timestamp after which participants can no longer start this quiz package."
+        },
+        "questionCounts": {
+          "type": "object",
+          "description": "Cached count of questions per level."
+        },
+        "participantCount": {
+          "type": "integer",
+          "description": "Cached count of registered participants for this quiz."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "assessmentMode",
+        "totalLevels",
+        "globalDurationMinutes",
+        "levelConfigs",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestionFull": {
+      "title": "QuestionFull",
+      "description": "Complete question document stored for Admin management including authoritative correctAnswer.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["single_choice", "multiple_choice", "true_false_statements", "matching"]
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "questionTextAfter": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "options": {
+          "type": "object"
+        },
+        "correctAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "points": {
+          "type": "number"
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "quizId",
+        "level",
+        "questionType",
+        "questionText",
+        "questionTextAfter",
+        "imageUrl",
+        "options",
+        "correctAnswer",
+        "points",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestionPublic": {
+      "title": "QuestionPublic",
+      "description": "Student-safe question projection containing SHA-256 answerHash for level unlocking without exposing correctAnswer.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isActiveQuiz": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["single_choice", "multiple_choice", "true_false_statements", "matching"]
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "questionTextAfter": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "options": {
+          "type": "object"
+        },
+        "answerHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "points": {
+          "type": "number"
+        },
+        "sortOrder": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "quizId",
+        "isActiveQuiz",
+        "level",
+        "questionType",
+        "questionText",
+        "questionTextAfter",
+        "imageUrl",
+        "options",
+        "answerHash",
+        "points",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestionMedia": {
+      "title": "QuestionMedia",
+      "description": "Compressed image data URL stored in Firestore for reliable cross-instance question illustrations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 920000
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "dataUrl", "mimeType", "createdByUid", "createdAt"]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "Full participant credential record readable and writable strictly by administrators.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "credHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sessionVersion": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "quizId",
+        "loginId",
+        "password",
+        "name",
+        "credHash",
+        "sessionVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ParticipantAccess": {
+      "title": "ParticipantAccess",
+      "description": "Zero-trust credential lookup keyed by SHA-256 hash of LOGIN_ID:PASSWORD (contains no password and disables list queries).",
+      "type": "object",
+      "properties": {
+        "credHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "participantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isActiveQuiz": {
+          "type": "boolean"
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sessionVersion": {
+          "type": "integer"
+        },
+        "activeDeviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Device identifier currently holding the active participant login session (empty string when logged out)."
+        },
+        "activeSessionAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when the active device session started."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "credHash",
+        "participantId",
+        "quizId",
+        "isActiveQuiz",
+        "loginId",
+        "name",
+        "sessionVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Attempt": {
+      "title": "Attempt",
+      "description": "Quiz attempt state, student identity, answers, level scores, and anti-cheat violations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "credHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hash of LOGIN_ID:PASSWORD verifying participant access."
+        },
+        "participantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loginId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "participantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sessionVersion": {
+          "type": "integer"
+        },
+        "currentLevel": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "completed", "stopped_at_level"]
+        },
+        "levelScores": {
+          "type": "object"
+        },
+        "levelRetries": {
+          "type": "object"
+        },
+        "levelAnswers": {
+          "type": "object"
+        },
+        "totalScore": {
+          "type": "number"
+        },
+        "violations": {
+          "type": "integer"
+        },
+        "lastViolationReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "workMode": {
+          "type": "string",
+          "enum": ["individual", "group"]
+        },
+        "studentClass": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "identityMembers": {
+          "type": "array"
+        },
+        "identitySubmitted": {
+          "type": "boolean"
+        },
+        "quizStarted": {
+          "type": "boolean"
+        },
+        "quizStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "levelStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "participantId",
+        "quizId",
+        "loginId",
+        "participantName",
+        "sessionVersion",
+        "currentLevel",
+        "status",
+        "levelScores",
+        "levelRetries",
+        "levelAnswers",
+        "totalScore",
+        "violations",
+        "lastViolationReason",
+        "workMode",
+        "studentClass",
+        "identityMembers",
+        "identitySubmitted",
+        "quizStarted",
+        "quizStartedAt",
+        "levelStartedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator registry authorized to manage the assessment portal."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/Quiz" },
+      "description": "Quiz packages with level and duration configurations."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionFull" },
+      "description": "Admin-only question documents containing correct answers."
+    },
+    "/questions_public/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionPublic" },
+      "description": "Student-safe question projections containing SHA-256 answerHash."
+    },
+    "/question_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/QuestionMedia" },
+      "description": "Uploaded or imported question image illustrations stored persistently."
+    },
+    "/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Admin-only participant account credentials and assignments."
+    },
+    "/participant_access/{credHash}": {
+      "schema": { "$ref": "#/entities/ParticipantAccess" },
+      "description": "Zero-trust single-document credential lookup keyed by SHA-256 hash."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/Attempt" },
+      "description": "Participant assessment attempts bound to verified participant credential hash or administrator."
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Portal Asesmen Matematika",
+  "description": "Website ini adalah portal asesmen yang dikembangkan secara mandiri",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

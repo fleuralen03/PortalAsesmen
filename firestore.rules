@@ -1,0 +1,539 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4 Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==========================
+    // Global Hardened Helpers
+    // ==========================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'avaelisabeth20@gmail.com' ||
+        ('email' in request.auth.token && request.auth.token.email.lower() == 'avaelisabeth20@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ==========================
+    // Entity Validation Blueprints
+    // ==========================
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 160)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidQuiz(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'assessmentMode', 'totalLevels',
+          'globalDurationMinutes', 'levelConfigs', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'assessmentMode', 'totalLevels',
+          'globalDurationMinutes', 'maxViolations', 'levelConfigs', 'isActive', 'accessStartAt',
+          'accessEndAt', 'questionCounts', 'participantCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.assessmentMode in ['level', 'exam'] &&
+        data.totalLevels is int && data.totalLevels >= 1 && data.totalLevels <= 3 &&
+        data.globalDurationMinutes is int && data.globalDurationMinutes >= 1 && data.globalDurationMinutes <= 600 &&
+        (!('maxViolations' in data) || (data.maxViolations is int && data.maxViolations >= 0 && data.maxViolations <= 20)) &&
+        data.levelConfigs is list && data.levelConfigs.size() >= 1 && data.levelConfigs.size() <= 3 &&
+        data.levelConfigs[0] is map &&
+        data.isActive is bool &&
+        (!('accessStartAt' in data) || data.accessStartAt == null || data.accessStartAt is timestamp) &&
+        (!('accessEndAt' in data) || data.accessEndAt == null || data.accessEndAt is timestamp) &&
+        (
+          !('accessStartAt' in data) || !('accessEndAt' in data) ||
+          data.accessStartAt == null || data.accessEndAt == null ||
+          data.accessEndAt > data.accessStartAt
+        ) &&
+        (!('questionCounts' in data) || (data.questionCounts is map && data.questionCounts.keys().size() <= 5)) &&
+        (!('participantCount' in data) || (data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 100000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isQuizWithinAccessWindow(quizData) {
+      return quizData.isActive == true &&
+        (!('accessStartAt' in quizData) || quizData.accessStartAt == null || request.time >= quizData.accessStartAt) &&
+        (!('accessEndAt' in quizData) || quizData.accessEndAt == null || request.time <= quizData.accessEndAt);
+    }
+
+    function isValidQuestionBase(data) {
+      return isValidId(data.id) &&
+        isValidId(data.quizId) &&
+        data.level is int && data.level >= 1 && data.level <= 3 &&
+        data.questionType in ['single_choice', 'multiple_choice', 'true_false_statements', 'matching'] &&
+        data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 12000 &&
+        data.questionTextAfter is string && data.questionTextAfter.size() <= 12000 &&
+        data.imageUrl is string && data.imageUrl.size() <= 2048 &&
+        data.options is map && data.options.keys().size() <= 10 &&
+        data.points is number && data.points > 0 && data.points <= 1000 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuestionFull(data) {
+      return data.keys().hasAll([
+          'id', 'quizId', 'level', 'questionType', 'questionText',
+          'questionTextAfter', 'imageUrl', 'options', 'correctAnswer',
+          'points', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'quizId', 'level', 'questionType', 'questionText',
+          'questionTextAfter', 'imageUrl', 'options', 'correctAnswer',
+          'points', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidQuestionBase(data) &&
+        data.correctAnswer is string && data.correctAnswer.size() >= 1 && data.correctAnswer.size() <= 500;
+    }
+
+    function isValidQuestionPublic(data) {
+      return data.keys().hasAll([
+          'id', 'quizId', 'isActiveQuiz', 'level', 'questionType', 'questionText',
+          'questionTextAfter', 'imageUrl', 'options', 'answerHash',
+          'points', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'quizId', 'isActiveQuiz', 'level', 'questionType', 'questionText',
+          'questionTextAfter', 'imageUrl', 'options', 'answerHash',
+          'points', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        data.isActiveQuiz is bool &&
+        isValidQuestionBase(data) &&
+        isValidHash(data.answerHash);
+    }
+
+    function isValidQuestionMedia(data) {
+      return data.keys().hasAll(['id', 'dataUrl', 'mimeType', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'dataUrl', 'mimeType', 'createdByUid', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 920000 &&
+        data.mimeType is string && data.mimeType.size() >= 5 && data.mimeType.size() <= 64 &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll([
+          'id', 'quizId', 'loginId', 'password', 'name',
+          'credHash', 'sessionVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'quizId', 'loginId', 'password', 'name',
+          'credHash', 'sessionVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.quizId) &&
+        data.loginId is string && data.loginId.size() >= 2 && data.loginId.size() <= 64 &&
+        data.password is string && data.password.size() >= 1 && data.password.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        isValidHash(data.credHash) &&
+        data.sessionVersion is int && data.sessionVersion >= 1 && data.sessionVersion <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidParticipantAccess(data) {
+      return data.keys().hasAll([
+          'credHash', 'participantId', 'quizId', 'isActiveQuiz',
+          'loginId', 'name', 'sessionVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'credHash', 'participantId', 'quizId', 'isActiveQuiz',
+          'loginId', 'name', 'sessionVersion', 'activeDeviceId',
+          'activeSessionAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidHash(data.credHash) &&
+        isValidId(data.participantId) &&
+        isValidId(data.quizId) &&
+        data.isActiveQuiz is bool &&
+        data.loginId is string && data.loginId.size() >= 2 && data.loginId.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.sessionVersion is int && data.sessionVersion >= 1 && data.sessionVersion <= 100000 &&
+        (
+          !('activeDeviceId' in data) || (
+            data.activeDeviceId is string &&
+            data.activeDeviceId.size() <= 128 &&
+            (data.activeDeviceId == '' || data.activeDeviceId.matches('^[a-zA-Z0-9_\\-]+$'))
+          )
+        ) &&
+        (!('activeSessionAt' in data) || data.activeSessionAt == null || data.activeSessionAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttempt(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'participantId', 'quizId', 'loginId', 'participantName',
+          'sessionVersion', 'currentLevel', 'status', 'levelScores', 'levelRetries',
+          'levelAnswers', 'totalScore', 'violations', 'lastViolationReason',
+          'workMode', 'studentClass', 'identityMembers', 'identitySubmitted',
+          'quizStarted', 'quizStartedAt', 'levelStartedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'participantId', 'quizId', 'loginId', 'participantName',
+          'sessionVersion', 'currentLevel', 'status', 'levelScores', 'levelRetries',
+          'levelAnswers', 'totalScore', 'violations', 'lastViolationReason',
+          'workMode', 'studentClass', 'identityMembers', 'identitySubmitted',
+          'quizStarted', 'quizStartedAt', 'levelStartedAt', 'createdAt', 'updatedAt',
+          'credHash'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        (!('credHash' in data) || isValidHash(data.credHash)) &&
+        isValidId(data.participantId) &&
+        isValidId(data.quizId) &&
+        data.loginId is string && data.loginId.size() >= 2 && data.loginId.size() <= 64 &&
+        data.participantName is string && data.participantName.size() >= 1 && data.participantName.size() <= 160 &&
+        data.sessionVersion is int && data.sessionVersion >= 1 && data.sessionVersion <= 100000 &&
+        data.currentLevel is int && data.currentLevel >= 1 && data.currentLevel <= 3 &&
+        data.status in ['in_progress', 'completed', 'stopped_at_level'] &&
+        data.levelScores is map && data.levelScores.keys().size() <= 5 &&
+        data.levelRetries is map && data.levelRetries.keys().size() <= 5 &&
+        data.levelAnswers is map && data.levelAnswers.keys().size() <= 5 &&
+        data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 100000 &&
+        data.violations is int && data.violations >= 0 && data.violations <= 100 &&
+        data.lastViolationReason is string && data.lastViolationReason.size() <= 300 &&
+        data.workMode in ['individual', 'group'] &&
+        data.studentClass is string && data.studentClass.size() <= 8 &&
+        data.identityMembers is list && data.identityMembers.size() <= 15 &&
+        (data.identityMembers.size() == 0 || data.identityMembers[0] is map) &&
+        data.identitySubmitted is bool &&
+        data.quizStarted is bool &&
+        data.quizStartedAt is timestamp &&
+        data.levelStartedAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ==========================
+    // Collection Rules
+    // ==========================
+
+    // 1. Admins registry (Verified Google Admin Only)
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidId(uid) &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isAdmin() && isValidId(uid) &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName']);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(uid);
+    }
+
+    // 2. Quizzes (Active quizzes readable by participants without Google login; writes strictly Admin)
+    match /quizzes/{quizId} {
+      allow get: if isValidId(quizId) && (
+        isAdmin() || existing().isActive == true
+      );
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidId(quizId) &&
+        isValidQuiz(incoming()) &&
+        incoming().id == quizId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isAdmin() && isValidId(quizId) &&
+        isValidQuiz(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'assessmentMode', 'totalLevels',
+          'globalDurationMinutes', 'maxViolations', 'levelConfigs', 'isActive',
+          'accessStartAt', 'accessEndAt', 'questionCounts', 'participantCount', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(quizId);
+    }
+
+    // 3. Full Questions (Admin-Only, holds correctAnswer)
+    match /questions/{questionId} {
+      allow get: if isSignedIn() && isAdmin() && isValidId(questionId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidId(questionId) &&
+        isValidQuestionFull(incoming()) &&
+        incoming().id == questionId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/quizzes/$(incoming().quizId));
+      allow update: if isSignedIn() && isAdmin() && isValidId(questionId) &&
+        isValidQuestionFull(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().quizId == existing().quizId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'level', 'questionType', 'questionText', 'questionTextAfter',
+          'imageUrl', 'options', 'correctAnswer', 'points', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(questionId);
+    }
+
+    // 4. Student-Safe Public Questions (Active quizzes only, holds answerHash, no correctAnswer)
+    match /questions_public/{questionId} {
+      allow get: if isValidId(questionId) && (
+        isAdmin() || existing().isActiveQuiz == true
+      );
+      allow list: if resource.data.isActiveQuiz == true || isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidId(questionId) &&
+        isValidQuestionPublic(incoming()) &&
+        incoming().id == questionId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/quizzes/$(incoming().quizId));
+      allow update: if isSignedIn() && isAdmin() && isValidId(questionId) &&
+        isValidQuestionPublic(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().quizId == existing().quizId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'isActiveQuiz', 'level', 'questionType', 'questionText', 'questionTextAfter',
+          'imageUrl', 'options', 'answerHash', 'points', 'sortOrder', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(questionId);
+    }
+
+    // 5. Persistent Question Media Illustrations (Single get by random ID; list/writes Admin-Only)
+    match /question_media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidId(mediaId) &&
+        isValidQuestionMedia(incoming()) &&
+        incoming().id == mediaId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isAdmin() && isValidId(mediaId) &&
+        isValidQuestionMedia(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['dataUrl', 'mimeType']);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(mediaId);
+    }
+
+    // 6. Full Participant Accounts (Admin-Only PII & Passwords)
+    match /participants/{participantId} {
+      allow get: if isSignedIn() && isAdmin() && isValidId(participantId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidId(participantId) &&
+        isValidParticipant(incoming()) &&
+        incoming().id == participantId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().quizId == 'ALL' || exists(/databases/$(database)/documents/quizzes/$(incoming().quizId)));
+      allow update: if isSignedIn() && isAdmin() && isValidId(participantId) &&
+        isValidParticipant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'quizId', 'loginId', 'password', 'name', 'credHash', 'sessionVersion', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isAdmin() && isValidId(participantId);
+    }
+
+    // 7. Zero-Trust Credential Lookup (No Password Stored, Single Get by 256-bit Hash, Single-Device Lock)
+    match /participant_access/{credHash} {
+      allow get: if isValidHash(credHash);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isAdmin() && isValidHash(credHash) &&
+        isValidParticipantAccess(incoming()) &&
+        incoming().credHash == credHash &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().quizId == 'ALL' || exists(/databases/$(database)/documents/quizzes/$(incoming().quizId)));
+      allow update: if isValidHash(credHash) &&
+        isValidParticipantAccess(incoming()) &&
+        incoming().credHash == existing().credHash &&
+        incoming().participantId == existing().participantId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin management & force-logout device unlock
+          (
+            isSignedIn() && isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'quizId', 'isActiveQuiz', 'loginId', 'name', 'sessionVersion',
+              'activeDeviceId', 'activeSessionAt', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2 Action 1: Participant claims single-device session lock on login (only if unlocked or same device)
+          (
+            incoming().activeDeviceId is string &&
+            incoming().activeDeviceId.size() >= 8 &&
+            incoming().activeDeviceId.size() <= 128 &&
+            (
+              !('activeDeviceId' in existing()) ||
+              existing().activeDeviceId == '' ||
+              existing().activeDeviceId == incoming().activeDeviceId
+            ) &&
+            incoming().activeSessionAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeDeviceId', 'activeSessionAt', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2 Action 2: Participant releases single-device session lock on explicit logout
+          (
+            ('activeDeviceId' in existing()) &&
+            existing().activeDeviceId != '' &&
+            incoming().activeDeviceId == '' &&
+            incoming().activeSessionAt == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeDeviceId', 'activeSessionAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isAdmin() && isValidHash(credHash);
+    }
+
+    // 8. Quiz Attempts (Credential-Hash-Bound Create + Action-Based Updates + Terminal State Lock)
+    match /attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && (
+        isAdmin() ||
+        resource == null ||
+        (existing().quizId is string && exists(/databases/$(database)/documents/quizzes/$(existing().quizId)))
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(attemptId) &&
+        isValidAttempt(incoming()) &&
+        incoming().id == attemptId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/quizzes/$(incoming().quizId)) && (
+          isAdmin() || (
+            'credHash' in incoming() &&
+            isValidHash(incoming().credHash) &&
+            incoming().id == (incoming().participantId + '__' + incoming().quizId) &&
+            incoming().ownerUid == ('participant_' + incoming().participantId) &&
+            incoming().status == 'in_progress' &&
+            incoming().currentLevel == 1 &&
+            incoming().totalScore == 0 &&
+            incoming().violations == 0 &&
+            incoming().identitySubmitted == false &&
+            incoming().quizStarted == false &&
+            incoming().quizStartedAt == request.time &&
+            incoming().levelStartedAt == request.time &&
+            exists(/databases/$(database)/documents/participant_access/$(incoming().credHash)) &&
+            get(/databases/$(database)/documents/participant_access/$(incoming().credHash)).data.participantId == incoming().participantId &&
+            (
+              get(/databases/$(database)/documents/participant_access/$(incoming().credHash)).data.quizId == 'ALL' ||
+              get(/databases/$(database)/documents/participant_access/$(incoming().credHash)).data.quizId == incoming().quizId
+            ) &&
+            isQuizWithinAccessWindow(get(/databases/$(database)/documents/quizzes/$(incoming().quizId)).data)
+          )
+        );
+      allow update: if isValidId(attemptId) &&
+        isValidAttempt(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().participantId == existing().participantId &&
+        incoming().quizId == existing().quizId &&
+        incoming().createdAt == existing().createdAt &&
+        (!('credHash' in existing()) || ('credHash' in incoming() && incoming().credHash == existing().credHash)) &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin override
+          isAdmin() ||
+          // Tier 2: Participant session actions while attempt is still in_progress (Terminal State Lock)
+          (
+            incoming().ownerUid == existing().ownerUid &&
+            existing().status == 'in_progress' && (
+              // Action 1: Submit or edit student identity before quiz timer begins
+              (
+                existing().quizStarted == false &&
+                incoming().identitySubmitted == true &&
+                incoming().workMode in ['individual', 'group'] &&
+                incoming().studentClass in ['9A', '9B', '9C', '9D', '9E', '9F', '9G', '9H'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'workMode', 'studentClass', 'identityMembers', 'identitySubmitted', 'updatedAt'
+                ])
+              ) ||
+              // Action 2: Start quiz timer after reviewing package details
+              (
+                existing().identitySubmitted == true &&
+                existing().quizStarted == false &&
+                incoming().quizStarted == true &&
+                incoming().quizStartedAt == request.time &&
+                incoming().levelStartedAt == request.time &&
+                isQuizWithinAccessWindow(get(/databases/$(database)/documents/quizzes/$(existing().quizId)).data) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'quizStarted', 'quizStartedAt', 'levelStartedAt', 'updatedAt'
+                ])
+              ) ||
+              // Action 3: Save draft answers for active level
+              (
+                existing().quizStarted == true &&
+                incoming().status == 'in_progress' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'levelAnswers', 'updatedAt'
+                ])
+              ) ||
+              // Action 4: Record anti-cheat violation increment
+              (
+                existing().quizStarted == true &&
+                incoming().violations == existing().violations + 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'violations', 'lastViolationReason', 'updatedAt'
+                ])
+              ) ||
+              // Action 5: Submit active level answers & transition state
+              (
+                existing().quizStarted == true &&
+                incoming().currentLevel >= existing().currentLevel &&
+                incoming().currentLevel <= existing().currentLevel + 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'currentLevel', 'status', 'levelScores', 'levelRetries',
+                  'levelAnswers', 'totalScore', 'lastViolationReason',
+                  'levelStartedAt', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isSignedIn() && isAdmin() && isValidId(attemptId);
+    }
+
+    // Boot connection check path (never readable/writable directly)
+    match /test/{docId} {
+      allow read, write: if false;
+    }
+  }
+}
